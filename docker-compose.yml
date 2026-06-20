@@ -1,0 +1,51 @@
+# ContactsService stack: API + OpenTelemetry Collector + Elasticsearch + Kibana.
+# Start everything:  docker compose up -d --build
+#   API     -> http://localhost:8088   (Swagger /swagger, health /api/health)
+#   Kibana  -> http://localhost:5601   (logs, traces & metrics — one UI)
+services:
+  # The API. Sends traces + metrics + logs to the collector over OTLP.
+  api:
+    build: .
+    container_name: contactsservice-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development                       # turns on Swagger UI
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+    ports:
+      - "8088:8080"   # host 8088 -> container 8080 (host 8080 is taken by another container)
+    depends_on:
+      - otel-collector
+
+  # Receives OTLP (traces/metrics/logs) from the API and forwards all of it to Elasticsearch.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: contactsservice-otel-collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC  (app -> collector)
+      - "4318:4318"   # OTLP HTTP
+    depends_on:
+      - elasticsearch
+
+  # Stores logs, traces and metrics.
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: contactsservice-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false           # dev only: no auth/TLS
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m         # cap heap so it fits a dev machine
+    ports:
+      - "9200:9200"
+
+  # Single UI for logs, traces and metrics (reads from Elasticsearch).
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: contactsservice-kibana
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      - elasticsearch
